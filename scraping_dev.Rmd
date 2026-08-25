@@ -1,0 +1,197 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+Import libraries
+
+```{r}
+library(tidyverse)
+library(rvest)
+```
+Helper strings to manage long term data aggregation
+```{r}
+weekly_name <- "pre-season"
+weekly_number <- 1
+```
+
+
+Test out initial scraping with rvest
+
+```{r}
+page_url <- "https://collegepolltracker.com/football/grid/2026/pre-season"
+
+ap_poll <- read_html(page_url)
+
+ap_poll
+```
+
+```{r}
+ap_poll1 <- ap_poll |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster") |>
+  html_elements("a") |>
+  html_attr("href") |>
+  str_split_i(pattern = "/", i = 4) |>
+  str_replace(pattern = "-", replacement = " ")
+
+ap_poll1
+```
+
+```{r}
+ap_poll2 <- ap_poll |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster, .gridTeam")
+
+ap_poll2
+```
+
+```{r}
+ap_poll3 <- ap_poll2 |>
+  html_elements("img") |>
+  html_attr("title")
+
+ap_poll3
+```
+
+```{r}
+ap_poll1_expanded <- rep(ap_poll1, each = 25)|>
+  as.vector()
+
+ap_poll1_expanded
+```
+
+```{r}
+length(ap_poll1_expanded)
+```
+
+
+```{r}
+length(ap_poll3)
+```
+
+```{r}
+class(ap_poll1_expanded)
+```
+
+```{r}
+ap_poll4 <- ap_poll3 |>
+  as.vector()
+
+ap_poll4
+```
+
+```{r}
+class(ap_poll4)
+```
+
+```{r}
+team_ranks <- rep(1:25, times = length(ap_poll1))
+
+team_ranks
+```
+
+
+```{r}
+ap_poll_df <- tibble(pollster = str_to_title(ap_poll1_expanded), votes = ap_poll4, rank = team_ranks, week = weekly_name, week_order = weekly_number)
+
+head(ap_poll_df, 25)
+```
+```{r}
+summary(ap_poll_df)
+```
+
+
+ap_poll_official
+```{r}
+page_url_official <- "https://collegepolltracker.com/football/2026/pre-season"
+
+ap_poll_official <- read_html(page_url_official)
+
+ap_poll_official
+```
+
+```{r}
+ap_poll_off1 <- ap_poll_official |>
+  html_elements("div") |>
+  html_elements(".teamBar") |>
+  html_attr('title') |>
+  as.vector()
+
+ap_poll_off1
+```
+
+```{r}
+ap_poll_alphabetical <- ap_poll_off1 |>
+  sort()
+
+ap_poll_alphabetical
+```
+
+```{r}
+ap_poll_pollster_teams <- ap_poll_df$votes |>
+  unique() |>
+  sort()
+
+ap_poll_pollster_teams
+```
+
+```{r}
+team_names <- tibble(pollster_teams_reference = ap_poll_pollster_teams, official_teams_reference = ap_poll_alphabetical)
+
+team_names
+```
+
+now to add the shortened names back to the ordered consensus ranking
+```{r}
+# overall_rankings_numbers <- seq(1:25)
+
+ap_poll_ordered_df <- tibble(consensus = ap_poll_off1, rank = seq(1:length(ap_poll_off1)))
+
+ap_poll_ordered_df
+```
+
+Now I merge on my reference table to fill in the pollster_style names for each ranked overall team in the top 25
+```{r}
+ap_poll_ordered_df_ref <- ap_poll_ordered_df |>
+  left_join(team_names, by = join_by(consensus == official_teams_reference))
+
+ap_poll_ordered_df_ref
+```
+
+```{r}
+ap_poll_overall <- ap_poll_ordered_df_ref |>
+  filter(rank <= 25) |>
+  mutate(pollster = "Overall") |>
+  mutate(week = "pre-season") |>
+  mutate(week_order = 1) |>
+  mutate(votes = pollster_teams_reference) |>
+  select(pollster, votes, rank, week, week_order)
+
+ap_poll_overall
+```
+
+```{r}
+ap_poll_combined <- ap_poll_df |>
+  bind_rows(ap_poll_overall)
+
+ap_poll_combined
+```
+
+```{r}
+ap_poll_combined |>
+  filter(pollster == "Overall")
+```
+
+
+Ok, I now have a tibble that is tidy and has the rankings for each pollster. Let's get some summary statistics.
+
+```{r}
+ap_poll_df |>
+  arrange(mean(rank, na.rm = TRUE)) |>
+  ggplot(aes(x = votes, y = rank)) +
+  geom_boxplot()
+```
+

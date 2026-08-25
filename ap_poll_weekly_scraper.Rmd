@@ -1,0 +1,374 @@
+---
+title: "ap_poll_weekly_scraper"
+output: html_document
+date: "2026-08-22"
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(rvest)
+library(plotly)
+library(teamcolors)
+```
+
+# College rankings data aggregation
+
+## Methodology
+- I want to pull together the pollster data from the AP Poll for college football and compare it to AP poll overall rankings and alternative power rankings.
+- The question I want to dig into is: How reliable are the individual voters?
+- The strong case for AP poll rankings is a wisdom of the crowds effect: a sufficient sample size of sportswriters can approximate a reliable measure of college football team competitiveness.
+- Currently, this project consumes AP poll data from [College Poll Tracker]("collegepolltracker.com") and compares the voters individual ballots to the overall rankings.
+- Next steps would be to add ESPN FPI and other algorithmic rankings to determine how far off voters are. From initial rankings we see non-uniform variance of pollster ballots compared to the overall ranking.
+- Why does this matter? AP Poll serves as a measure of resume strength. Even with the evidence that preseason polls are notoriously "noisy", individual voters can been seen making puzzling rankings relative to team performances. Hopefully this analysis can address whether the individual ballots are sufficiently aggregated in a process that ultimately renders sensible rankings.
+
+## Data Output
+Tidy table with each row representing a weekly observation from one souce (overall or pollster) for 1 rank for 1 team.
+
+### Currently supporting
+- Pollster: name/source
+- Votes: the CFP team they voted
+- Rank: the specific rank they voted for
+- Week: the week of the season this vote is for
+- Weekly_num: a helper column to order observations that can place "pre-season" before week 0 and week 1 because college football calendar is wild
+- AP Overall Ranking: The AP overall ranking is an observation and a comparison. We want to be able to see it as a data source as well as compare the individual voters to it as a measure of variance.
+- AP Overall Variance Absolute Value: The measure of absolute variance from the AP Overall ranking for each pollster. How far off the consensus was each pollster?
+
+### Future support
+- ESPN FPI ranking: an algorithmic measure of team strength that ordinally ranks teams also providing a numeric measure. This will be both a comparison point for overall AP rankings and each individual AP voter for forward looking prediction of team strength.
+- FPI Variance: measure of that pollster's absolute variance from the FPI weekly rating
+- Colley Matrix: an algorithmic measure of resume strength to be compared against AP overall ranking and individual pollsters.
+- Colley Matrix variance: measure of that pollster's absolute variance from the FPI weekly rating
+
+
+Helper strings to manage long term data aggregation
+```{r}
+poll_weeks_df <- read_csv("cfb_ap_poll_weeks.csv")
+
+weekly_name <- "pre-season"
+weekly_number <- 1
+pollsters_ranking_grid_url <- str_c("https://collegepolltracker.com/football/grid/2026/", weekly_name, sep = "")
+overall_ranking_url <- str_c("https://collegepolltracker.com/football/2026/", weekly_name, sep = "")
+
+poll_weeks_df
+```
+
+```{r}
+ap_pollsters_rankings_unique <- ap_pollsters_rankings |>
+  unique() |>
+  as.vector()
+ap_pollsters_rankings_unique
+```
+
+```{r}
+# team_colors_reference <- c(
+#   "Oregon Ducks",
+#   "Ohio State",
+#   "Miami (FL)",
+#   "Notre Dame Fighting Irish",
+#   "Georgia Bulldogs",
+#   "Texas",
+#   "Indiana Hoosiers",
+#   "Ole Miss",
+#   "Texas A&M Aggies",
+#   "LSU",
+#   "BYU",
+#   "Oklahoma Sooners",
+#   "Southern California Trojans",
+#   "Texas Tech Red Raiders",
+#   "Alabama Crimson Tide",
+#   "Tennessee Volunteers",
+#   "Michigan Wolverines",
+#   "SMU",
+#   "Washington Huskies",
+#   "Houston Cougars",
+#   "Louisville Cardinals",
+#   "Utah Utes",
+#   "Missouri",
+#   "Iowa",
+#   "Clemson Tigers",
+#   "Penn State",
+#   "Boise State Broncos",
+#   "Tulane",
+#   "TCU",
+#   "Florida Gators",
+#   "Virginia Tech",
+#   "Arizona Wildcats",
+#   "Vanderbilt Commodores",
+#   "Georgia Tech",
+#   "Memphis Tigers",
+#   "James Madison Dukes",
+#   "Navy",
+#   "Western Michigan Broncos",
+#   "UNLV",
+#   "South Carolina Gamecocks",
+#   "Oklahoma State",
+#   "California",
+#   "Virginia Cavaliers",
+#   "Auburn Tigers",
+#   "Illinois",
+#   "Pittsburgh Panthers",
+#   "New Mexico",
+#   "Liberty Flames",
+#   "Minnesota Golden Gophers"
+# )
+```
+
+```{r}
+# team_colors_reference_df <- tibble(ap_poll_names_style = ap_pollsters_rankings_unique, team_colors_reference_style = team_colors_reference)
+# 
+# team_colors_reference_df
+```
+
+
+```{r}
+ap_pollsters <- read_html(pollsters_ranking_grid_url)
+ap_overall <- read_html(overall_ranking_url)
+```
+
+Get AP pollsters' names, repeat them to fit rankings vector size and generate 1:25 rankings vector fit to size
+```{r}
+ap_pollsters_names<- ap_pollsters |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster") |>
+  html_elements("a") |>
+  html_attr("href") |>
+  str_split_i(pattern = "/", i = 4) |>
+  str_replace(pattern = "-", replacement = " ")
+
+ap_pollsters_names_expanded <- rep(ap_poll1, each = 25)|>
+  as.vector()
+
+team_ranks <- rep(1:25, times = length(ap_pollsters_names))
+
+ap_pollsters_names
+```
+
+Get the rankings from the pollsters grids
+```{r}
+ap_pollsters_rankings <- ap_pollsters |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster, .gridTeam") |>
+  html_elements("img") |>
+  html_attr("title") |>
+  as.vector()
+
+head(ap_pollsters_rankings, 10)
+```
+
+Create full table for pollsters rankings
+```{r}
+ap_pollsters_df <- tibble(pollster = str_to_title(ap_pollsters_names_expanded), votes = ap_pollsters_rankings, rank = team_ranks, week = weekly_name, week_order = weekly_number)
+
+head(ap_pollsters_df, 10)
+```
+
+Pull overall rankings into a tibble
+```{r}
+ap_overall_df <- ap_overall |>
+  html_elements("div") |>
+  html_elements(".teamBar") |>
+  html_attr('title') |>
+  as.vector()
+
+ap_overall_df
+```
+
+The website's overall page has full team names compared to the non-mascot names in the grid for pollsters. Create a reference table
+
+
+**** MASSIVE ERROR HERE*****
+
+```{r}
+# ap_overall_alphabetical <- ap_overall_df |>
+#   sort()
+# 
+# ap_pollsters_alphabetical <- ap_pollsters_rankings |>
+#   unique() |>
+#   sort()
+# 
+# team_names <- tibble(pollster_teams_reference = ap_pollsters_alphabetical, overall_teams_reference = ap_overall_alphabetical)
+# 
+# team_names
+```
+
+```{r}
+cfb_names_reference <- read_csv("cfb_team_names_reference.csv")
+
+cfb_names_reference
+```
+
+
+```{r}
+ap_overall_ordered_df <- tibble(consensus = ap_overall_df, rank = seq(1:length(ap_overall_df)))
+
+ap_overall_ordered_df
+```
+
+```{r}
+ap_poll_ordered_df_ref <- ap_poll_ordered_df |>
+  left_join(cfb_names_reference, by = join_by(consensus == school_name_with_mascot))
+
+ap_poll_ordered_df_ref
+```
+
+```{r}
+
+ap_overall_formatted <- ap_poll_ordered_df_ref |>
+  filter(rank <= 25) |>
+  mutate(pollster = "Overall") |>
+  mutate(week = "pre-season") |>
+  mutate(week_order = 1) |>
+  mutate(votes = school_name) |>
+  select(pollster, votes, rank, week, week_order)
+
+ap_overall_formatted
+```
+
+```{r}
+ap_poll_combined <- ap_pollsters_df |>
+  bind_rows(ap_overall_formatted)
+
+ap_poll_combined
+```
+
+```{r}
+ap_overall_formatted_axis <- ap_overall_formatted |>
+  mutate(rank_axis = rank) |>
+  select(votes, rank_axis)
+
+ap_poll_combined_plotly <- ap_poll_combined |>
+  left_join(team_colors_enriched, by = join_by(votes == ap_poll_names_style)) |>
+  filter(pollster != "Overall") |>
+  left_join(ap_overall_formatted_axis, by = join_by(votes)) |>
+  mutate(rank_axis = replace_na(rank_axis, 999)) |>
+  filter(rank_axis <= 25) |>
+  ggplot(aes(x = forcats::fct_reorder(votes, rank_axis), y = rank, color = votes)) +
+  geom_boxplot() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  labs(
+    x = "Teams",
+    y = "AP Pollsters Rankings",
+  )
+
+ggplotly(ap_poll_combined_plotly)
+# ap_poll_combined_plotly
+```
+
+```{r}
+ap_poll_ordered_df_ref 
+```
+
+```{r}
+ap_poll_ordered_overall_column <- ap_poll_ordered_df_ref |>
+  rename(ap_overall_rank = rank)
+
+pollster_variance_from_ap_overall <- ap_poll_combined |>
+  left_join(ap_poll_ordered_overall_column, by = join_by(votes == school_name)) |>
+  mutate(variance_from_ap_overall = abs(ap_overall_rank - rank))
+
+pollster_variance_summary <- pollster_variance_from_ap_overall |>
+  group_by(pollster) |>
+  summarise(
+    total_variance_from_ap_overall = sum(variance_from_ap_overall)
+  ) |>
+  mutate(total_variance_from_ap_overall = replace_na(total_variance_from_ap_overall, 0)) |>
+  select(pollster, total_variance_from_ap_overall)
+
+pollster_variance_from_ap_overall <- pollster_variance_from_ap_overall |>
+  left_join(pollster_variance_summary, by = join_by(pollster))
+
+pollster_variance_from_ap_overall_plot <- pollster_variance_from_ap_overall |>
+  ggplot(aes(
+    x = forcats::fct_reorder(pollster, total_variance_from_ap_overall),
+    y = variance_from_ap_overall,
+    fill = votes
+  )) +
+  geom_col() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+ggplotly(pollster_variance_from_ap_overall_plot)
+```
+
+
+```{r}
+pollster_variance_from_ap_overall|>
+  filter(pollster == "Bob Ballou")
+```
+
+
+```{r}
+teamcolors
+```
+```{r}
+team_colors_enriched <- teamcolors |>
+  left_join(team_colors_reference_df, by = join_by(name == team_colors_reference_style))
+
+team_colors_enriched
+```
+```{r}
+ap_poll_combined_plotly <- ap_poll_combined |>
+  left_join(team_colors_enriched, by = join_by(votes == ap_poll_names_style))
+ap_poll_combined_plotly
+```
+
+```{r}
+write_rds(pollster_variance_from_ap_overall, "pre-season_ap_ranking_data.rds")
+```
+
+```{r}
+app_data <- read_rds("pre-season_ap_ranking_data.rds")
+
+head(app_data, 5)
+```
+
+```{r}
+ap_poll_combined_plotly <- app_data |>
+  filter(pollster != "Overall") |>
+  filter(ap_overall_rank <= 25) |>
+  ggplot(aes(x = forcats::fct_reorder(votes, ap_overall_rank), y = rank, color = votes)) +
+  geom_boxplot() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  ) +
+  labs(
+    x = "Teams",
+    y = "AP Pollsters Rankings",
+  )
+
+ggplotly(ap_poll_combined_plotly)
+```
+
+```{r}
+pollster_variance_from_ap_overall_plot <- app_data |>
+  ggplot(aes(
+    x = forcats::fct_reorder(pollster, total_variance_from_ap_overall),
+    y = variance_from_ap_overall,
+    fill = votes
+  )) +
+  geom_col() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+ggplotly(pollster_variance_from_ap_overall_plot)
+```
+
+```{r}
+app_data |>
+  filter(pollster == "Ty Hildenbrandt")
+```
+
