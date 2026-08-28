@@ -372,3 +372,247 @@ app_data |>
   filter(pollster == "Ty Hildenbrandt")
 ```
 
+Time to start pulling in FPI power rankings to compare with the AP rankings
+```{r}
+fpi1 <- read_html("https://www.espn.com/college-football/fpi")
+
+fpi1
+```
+
+```{r}
+fpi2 <- fpi1 |>
+  html_element("tbody")
+
+fpi2
+```
+
+```{r}
+fpi3 <- fpi2 |>
+  html_elements("img") |>
+  html_attr("alt")
+
+fpi3
+```
+
+```{r}
+fpi4 <- fpi2 |>
+  html_elements("tr")
+
+
+print(fpi4[[1]])
+```
+
+```{r}
+fpi5 <- fpi1 |>
+  html_element("table") |>
+  html_table()
+
+fpi5
+```
+
+```{r}
+fpi6 <- fpi1 |>
+  html_elements("table") |>
+  html_table()
+
+fpi6
+```
+
+```{r}
+fpi <- fpi6[1] |>
+  bind_cols(fpi6[2])
+
+fpi
+```
+
+```{r}
+colnames(fpi) <- as.character(fpi[1,])
+
+fpi <- fpi |>
+  slice(-1)
+
+fpi <- fpi |>
+  mutate(data_date = today())
+
+fpi
+```
+
+```{r}
+app_data
+```
+
+```{r}
+names_reference <- read_csv("cfb_team_names_reference.csv")
+
+names_reference
+```
+```{r}
+fpi_merge <- fpi |>
+  select(Team, CONF, FPI, RK)
+
+fpi_merge
+```
+
+
+
+```{r}
+app_data1 <- app_data |>
+  left_join(names_reference, by = join_by(consensus == school_name_with_mascot)) |>
+  left_join(fpi_merge, by = join_by(school_name_with_mascot_fpi == Team)) |>
+  mutate(RK = as.integer(RK)) |>
+  mutate(variance_from_fpi_overall = abs(RK - rank))
+
+app_data1_agg <- app_data1 |>
+  group_by(pollster) |>
+  summarise(
+    total_variance_from_fpi_overall = sum(variance_from_fpi_overall)
+  )
+
+app_data2 <- app_data1 |>
+  left_join(app_data1_agg, by = join_by(pollster))
+
+app_data2
+```
+
+```{r}
+pollster_variance_from_fpi_plot <- app_data2 |>
+  ggplot(aes(
+    x = forcats::fct_reorder(pollster, total_variance_from_fpi_overall),
+    y = variance_from_fpi_overall,
+    fill = votes
+  )) +
+  geom_col() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+ggplotly(pollster_variance_from_fpi_plot)
+```
+
+```{r}
+app_data2 |>
+  mutate(signed_ap_variance = ap_overall_rank - rank) |>
+  filter(ap_overall_rank <= 25) |>
+  ggplot(aes(x = signed_ap_variance)) +
+  geom_histogram() +
+  facet_wrap(vars(votes))
+```
+
+```{r}
+app_data2 |>
+  ggplot(aes(x = rank)) +
+  geom_histogram() +
+  facet_wrap(vars(votes))
+```
+
+```{r}
+app_data2 |>
+  filter(ap_overall_rank <= 25) |>
+  ggplot(aes(sample = signed_ap_variance)) +
+  geom_qq(color = "darkgray") +
+  geom_qq_line(color = "steelblue", size = 1) +
+  labs(title = "Normal Q-Q Plot via ggplot2",
+       x = "Theoretical Quantiles",
+       y = "Sample Quantiles") +
+  theme_minimal()
+```
+
+```{r}
+app_data3 <- app_data2 |>
+  filter(ap_overall_rank <= 25) |>
+  group_by(votes) |>
+  summarise(
+    pollster_standard_deviation = sd(signed_ap_variance)
+  ) |>
+  arrange(-pollster_standard_deviation)
+
+app_data3 |>
+  filter(!is.null(pollster_standard_deviation)) |>
+  filter(pollster_standard_deviation != 0) |>
+  ggplot(aes(x= fct_reorder(votes, -pollster_standard_deviation), y = pollster_standard_deviation)) +
+  geom_col() +
+  theme_minimal() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+# app_data3 |>
+#   ggplot(aes(x = fct_reorder(votes, -pollster_standard_deviation), y = pollster_standard_deviation)) +
+#   geom_col()
+```
+
+```{r}
+ap_errors <- app_data2 |>
+  select(votes, ap_overall_rank, RK) |>
+  filter(ap_overall_rank <= 25) |>
+  group_by(votes) |>
+  mutate(fpi_ap_error = ap_overall_rank - RK) |>
+  mutate(sign = ifelse(fpi_ap_error >= 0, "Positive", "Negative")) |>
+  ggplot(aes(x = fct_reorder(votes, ap_overall_rank), y = fpi_ap_error, fill = sign)) +
+  scale_fill_manual(values = c("Positive" = "forestgreen", "Negative" = "firebrick3")) +
+  geom_col() +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text.y = element_blank(),
+    panel.grid.minor = element_blank()
+  ) +
+  labs(
+    title = "Difference between preseason AP Poll ranking and ESPN FPI power rating",
+    subtitle = "The AP poll tends to overrank teams outside of the national title contenders",
+    caption = "Red shows how overrated a team is and green how underrated",
+    x = "AP Poll Top 25",
+    y = "How much better or worse AP rank should be"
+  )
+
+ggplotly(ap_errors)
+```
+
+```{r}
+app_data4 <- app_data2 |>
+  select(votes, ap_overall_rank, RK) |>
+  filter(ap_overall_rank <= 25) |>
+  group_by(votes) |>
+  mutate(fpi_ap_error = ap_overall_rank - RK) |>
+  mutate(sign = ifelse(fpi_ap_error >= 0, "Positive", "Negative")) |>
+  left_join(app_data3, by = join_by(votes)) |>
+  filter(fpi_ap_error != 0)
+
+mean_absolute_error_value <- mean(abs(app_data4$fpi_ap_error))
+
+app_data4 <- app_data4 |>
+  mutate(mean_absolute_error = mean_absolute_error_value)
+
+app_data4
+```
+
+```{r}
+app_data3
+```
+
+```{r}
+app_data5 <- app_data4 |>
+  mutate(absolute_fpi_ap_error = abs(fpi_ap_error)) |>
+  group_by(votes) |>
+  summarise(
+    mean_ap_overall_rank = mean(ap_overall_rank),
+    mean_fpi_rank = mean(RK),
+    mean_fpi_ap_error = mean(fpi_ap_error),
+    mean_pollster_standard_deviation = mean(pollster_standard_deviation),
+    mean_mean_absolute_error = mean(mean_absolute_error),
+    .groups = "drop"
+  )
+
+app_data5
+```
+
+```{r}
+app_data5 |>
+  summarise(correlation = cor(mean_pollster_standard_deviation, abs(mean_fpi_ap_error), use = "complete.obs"))
+```
+Ok so nothing groundbreaking here. As the "error" of AP overall rankings from FPI power ratings increases then standard deviation increases modestly. It would have been surprising if being "wrong" according to FPI meant AP voters got more certain. We did lose some signal in the directionality when we took the absolute value of the errors. The assumption that errors are equally distributed could be violated, so we should check if AP voters are irrationally confident when they overhype teams but more cautious when they relatively undervalue them.
+
+

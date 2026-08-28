@@ -1,0 +1,163 @@
+---
+title: "FBS college football ranking data aggregation"
+output: html_notebook
+---
+
+# Methodology
+
+1. Aggregate weekly ranking data from polls and models. This data should show 1 row for each team with their rank, rating(if applicable), source, week and season.
+2. Collect from [AP Poll](https://collegepolltracker.com/), [FPI](https://cfbfastr.sportsdataverse.org/reference/espn_ratings_fpi.html), [Coaches Poll](https://cfbfastr.sportsdataverse.org/reference/cfbd_rankings.html) and [Sagarin](http://sagarin.com/sports/sports.html).
+3. This data table should be tall and is the base view of the data for continued analysis.
+
+## Initial data queries from sources
+
+```{r}
+library(tidyverse)
+library(cfbfastR)
+library(rvest)
+
+college_poll_tracker_url_prefix <- "https://collegepolltracker.com/football/"
+college_poll_tracker_year <- "2026/"
+college_poll_tracker_week <- "pre-season"
+ordinal_weekly_number <- 1
+
+cfb_team_names_reference <- read_csv("cfb_team_names_reference.csv")
+```
+
+
+Initial API and scraping payload retrievals
+```{r}
+polls <- cfbfastR::cfbd_rankings(
+  year = 2026
+  )
+
+fpi <- espn_ratings_fpi(
+  year = 2026
+  )
+
+college_poll_tracker_grid_url <- str_c(
+  college_poll_tracker_url_prefix,
+  "grid/",
+  college_poll_tracker_year,
+  college_poll_tracker_week,
+  sep = ""
+)
+
+college_poll_tracker_overall_url <- str_c(
+  college_poll_tracker_url_prefix,
+  college_poll_tracker_year,
+  college_poll_tracker_week,
+  sep = ""
+)
+
+ap_pollsters <- read_html(college_poll_tracker_grid_url)
+ap_overall <- read_html(college_poll_tracker_overall_url)
+
+polls
+```
+
+To economize on API usage, I'm saving the 2026 return to a `.Rds` file for preliminary development.
+```{r}
+write_rds(polls, "polls_2026_cfbfastR.rds")
+```
+
+Now that I have the polls pre-season 2026 data I want to scrape the individual AP pollsters rankings from College Poll Tracker.
+
+```{r}
+ap_pollsters_names <- ap_pollsters |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster") |>
+  html_elements("a") |>
+  html_attr("href") |>
+  str_split_i(pattern = "/", i = 4) |>
+  str_replace(pattern = "-", replacement = " ") |>
+  str_to_title()
+
+ap_pollsters_rankings <- ap_pollsters |>
+  html_elements("div") |>
+  html_elements(".gridRow") |>
+  html_elements(".gridPollster, .gridTeam") |>
+  html_elements("img") |>
+  html_attr("title") |>
+  as.vector()
+
+ap_pollsters_names_repeated <- rep(ap_pollsters_names, each = 25) |>
+  as.vector()
+
+ap_pollsters_ranks_repeated <- rep(1:25, times = length(ap_pollsters_names))
+
+ap_pollsters_df <- tibble(
+  ranking_source = "AP",
+  ap_pollster_name = ap_pollsters_names_repeated,
+  team_name = ap_pollsters_rankings,
+  rank = ap_pollsters_ranks_repeated,
+  week_ap_style = college_poll_tracker_week,
+  week = ordinal_weekly_number,
+  year = str_remove_all(college_poll_tracker_year, "/")
+  )
+
+ap_pollsters_df
+```
+
+```{r}
+ap_overall_team_names <- ap_overall |>
+  html_elements("div") |>
+  html_elements(".teamBar") |>
+  html_attr('title') |>
+  as.vector()
+
+ap_overall_rank_numbers <- seq(1:length(ap_overall_team_names))
+
+ap_overall_df = tibble(
+  ranking_source = "AP",
+  ap_pollster_name = "Overall",
+  team_name_with_mascot = ap_overall_team_names,
+  rank = ap_overall_rank_numbers,
+  week_ap_style = college_poll_tracker_week,
+  week = ordinal_weekly_number,
+  year = str_remove_all(college_poll_tracker_year, "/")
+)
+
+ap_overall_df
+```
+
+Before I can concatenate the overall and pollster rankings, I need to standardize the team names. Pollster rankings have team names and overall rankings have team name with mascot. I've created a reference csv file to manage this and will update as needed. I will use the mascot-less names as the standard convention for my dataset.
+
+```{r}
+ap_overall_df <- ap_overall_df |>
+  left_join(cfb_team_names_reference, by = join_by(team_name_with_mascot == school_name_with_mascot)) |>
+  mutate(team_name = school_name) |>
+  select(
+    ranking_source,
+    ap_pollster_name,
+    team_name,
+    rank,
+    week_ap_style,
+    week,
+    year
+  )
+
+ap_overall_df
+```
+
+Now I concatenate the pollster and overall tibbles with matching columns and standardized team names
+```{r}
+fbs_rankings_weekly <- ap_pollsters_df |>
+  bind_rows(ap_overall_df)
+
+fbs_rankings_weekly
+```
+
+```{r}
+polls
+```
+
+```{r}
+fpi
+```
+
+# TO DO
+1. Transform the Coaches Poll and FPI into the standard data format to merge with existing AP Poll data.
+2. Write current year 2026 base data to .Rds
+3. Repeat process on 2025 data to pull in first historical comparison year data.
